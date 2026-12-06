@@ -131,3 +131,28 @@ python main.py
 ```
 
 This will result in an annotation file `submission/submission.csv`.
+
+## Run as an HTTP service
+
+After building the inference environment above, start the HTTP wrapper from the
+generated `submission` directory:
+
+```bash
+cd submission
+python ../src/http_api.py --host 127.0.0.1 --port 8000
+```
+
+The service provides `GET /health` and `POST /predict`. Send a JSON object with
+the clinical note text and an optional note ID:
+
+```bash
+curl -X POST http://127.0.0.1:8000/predict \
+  -H 'Content-Type: application/json' \
+  -d '{"note_id":"note-123","text":"<clinical note text>"}'
+```
+
+The JSON response includes the note ID and an `annotations` array. Each
+annotation contains zero-based, end-exclusive `start` and `end` character
+offsets, the SNOMED CT `concept_id`, and the matched text. The server defaults
+to localhost; only expose it to other hosts behind appropriate access controls,
+especially when sending clinical notes.
