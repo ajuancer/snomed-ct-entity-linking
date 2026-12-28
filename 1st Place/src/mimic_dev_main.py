@@ -35,11 +35,13 @@ def mimic_train_test(
     headers=common_headers,
 ):
     if texts is None:
-        texts = pd.read_csv(data_directory / "raw" / "mimic-iv_notes_training_set.csv").set_index(
-            "note_id"
-        )["text"]
+        texts = pd.read_csv(
+            data_directory / "raw" / "mimic-iv_notes_training_set.csv"
+        ).set_index("note_id")["text"]
     if annotations is None:
-        annotations = pd.read_csv(data_directory / "interim" / "train_annotations_cln.csv")
+        annotations = pd.read_csv(
+            data_directory / "interim" / "train_annotations_cln.csv"
+        )
 
     np.random.seed(12345)
     ids = list(texts.index)
@@ -60,11 +62,13 @@ def cross_validation(
     texts=None, annotations=None, n_folds=5, run_name="cv", headers=common_headers
 ):
     if texts is None:
-        texts = pd.read_csv(data_directory / "raw" / "mimic-iv_notes_training_set.csv").set_index(
-            "note_id"
-        )["text"]
+        texts = pd.read_csv(
+            data_directory / "raw" / "mimic-iv_notes_training_set.csv"
+        ).set_index("note_id")["text"]
     if annotations is None:
-        annotations = pd.read_csv(data_directory / "interim" / "train_annotations_cln.csv")
+        annotations = pd.read_csv(
+            data_directory / "interim" / "train_annotations_cln.csv"
+        )
 
     np.random.seed(123456)
     ids = list(texts.index)
@@ -94,24 +98,32 @@ def cross_validation(
 def do_train_test(texts, annotations, headers, run_name, train_ids, test_ids):
     d, uc_d = train(texts[texts.index.isin(train_ids)], annotations, headers, run_name)
 
-    pred = make_predictions(texts[texts.index.isin(test_ids)], d, uc_d, run_name=run_name)
+    pred = make_predictions(
+        texts[texts.index.isin(test_ids)], d, uc_d, run_name=run_name
+    )
     return pred, d, uc_d, print_scores(pred, annotations)
 
 
-def do_predict(d, uc_d={}, texts=None, annotations=None, test_size=54, run_name="default"):
+def do_predict(
+    d, uc_d={}, texts=None, annotations=None, test_size=54, run_name="default"
+):
     if texts is None:
-        texts = pd.read_csv(data_directory / "raw" / "mimic-iv_notes_training_set.csv").set_index(
-            "note_id"
-        )["text"]
+        texts = pd.read_csv(
+            data_directory / "raw" / "mimic-iv_notes_training_set.csv"
+        ).set_index("note_id")["text"]
     if annotations is None:
-        annotations = pd.read_csv(data_directory / "intermi" / "train_annotations_cln.csv")
+        annotations = pd.read_csv(
+            data_directory / "intermi" / "train_annotations_cln.csv"
+        )
 
     np.random.seed(12345)
     ids = list(texts.index)
     np.random.shuffle(ids)
 
     test_ids = ids[-test_size:]
-    pred = make_predictions(texts[texts.index.isin(test_ids)], d, uc_d, run_name=run_name)
+    pred = make_predictions(
+        texts[texts.index.isin(test_ids)], d, uc_d, run_name=run_name
+    )
     print_scores(pred, annotations)
     return pred
 
@@ -124,7 +136,9 @@ def print_scores(pred, annotations):
     return ious_c.mean(), ious_n.mean()
 
 
-def make_submission(submission_number="", no_check=False, submission_path: Optional[Path] = None):
+def make_submission(
+    submission_number="", no_check=False, submission_path: Optional[Path] = None
+):
     if submission_path is None:
         submission_path = submission_dir / f"submission{submission_number}"
 
@@ -132,21 +146,31 @@ def make_submission(submission_number="", no_check=False, submission_path: Optio
         print(f"{submission_path} does not exist")
         return None
 
-    texts = pd.read_csv(data_directory / "raw" / "mimic-iv_notes_training_set.csv").set_index(
-        "note_id"
-    )["text"]
+    texts = pd.read_csv(
+        data_directory / "raw" / "mimic-iv_notes_training_set.csv"
+    ).set_index("note_id")["text"]
     annotations = pd.read_csv(data_directory / "interim" / "train_annotations_cln.csv")
     kiri_dicts = make_kiri_dicts(texts, annotations, submission_path)
-    print("size of dict", len(kiri_dicts[0]), len(kiri_dicts[1]), " (should be around 1M)")
-    shutil.copyfile(src_directory / "mimic_submission_main.py", submission_path / "main.py")
-    shutil.copyfile(src_directory / "mimic_predict.py", submission_path / "mimic_predict.py")
-    shutil.copyfile(src_directory / "mimic_common.py", submission_path / "mimic_common.py")
+    print(
+        "size of dict", len(kiri_dicts[0]), len(kiri_dicts[1]), " (should be around 1M)"
+    )
+    shutil.copyfile(
+        src_directory / "mimic_submission_main.py", submission_path / "main.py"
+    )
+    shutil.copyfile(
+        src_directory / "mimic_predict.py", submission_path / "mimic_predict.py"
+    )
+    shutil.copyfile(
+        src_directory / "mimic_common.py", submission_path / "mimic_common.py"
+    )
+    shutil.copyfile(src_directory / "http_api.py", submission_path / "http_api.py")
     shutil.copyfile(
         src_directory / "mimic_postprocess_attributes.py",
         submission_path / "mimic_postprocess_attributes.py",
     )
     shutil.copyfile(
-        data_directory / "interim" / "abbr_dict.pkl", submission_path / "assets" / "abbr_dict.pkl"
+        data_directory / "interim" / "abbr_dict.pkl",
+        submission_path / "assets" / "abbr_dict.pkl",
     )
     shutil.copyfile(
         data_directory / "interim" / "term_extension.csv",
@@ -189,7 +213,9 @@ def check_for_overlaps(pred):
     return None
 
 
-def make_kiri_dicts(texts, annotations, submission_path: Path, headers: list[str] = common_headers):
+def make_kiri_dicts(
+    texts, annotations, submission_path: Path, headers: list[str] = common_headers
+):
     texts = texts.str.lower()
     headers = [h.lower() for h in headers]
     if "source orig" not in annotations:

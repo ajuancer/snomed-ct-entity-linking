@@ -4,6 +4,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import typer
 from loguru import logger
@@ -49,10 +50,10 @@ def load_snomed_ct(data_path: Path):
         return df[df.active == "1"]
 
     active_terms = _read_file_and_subset_to_active(
-        data_path / "sct2_Concept_Snapshot_INT_20230531.txt"
+        data_path / "sct2_Concept_Snapshot_INT_20251101.txt"
     )
     active_descs = _read_file_and_subset_to_active(
-        data_path / "sct2_Description_Snapshot-en_INT_20230531.txt"
+        data_path / "sct2_Description_Snapshot-en_INT_20251101.txt"
     )
 
     df = pd.merge(active_terms, active_descs, left_on=["id"], right_on=["conceptId"], how="inner")[
@@ -76,7 +77,7 @@ def load_snomed_ct(data_path: Path):
 def make_flattened_terminology(
     snomed_ct_directory: Path = data_directory
     / "raw"
-    / "SnomedCT_InternationalRF2_PRODUCTION_20230531T120000Z_Challenge_Edition",
+    / "SnomedCT_InternationalRF2_PRODUCTION_20261001T120000Z",
     output_path: Path = interim_directory / "flattened_terminology.csv",
 ):
     # unzip the terminology provided on the data download page and specify the path to the folder here
@@ -116,31 +117,55 @@ def make_flattened_terminology(
 def make_clean_annotations():
     logger.info("Loading SNOMED CT terms, notes, and annotations...")
     snomed = pd.read_csv(
-        interim_directory / "flattened_terminology.csv", usecols=["concept_id", "concept_name"]
+        interim_directory / "flattened_terminology.csv",
+        usecols=["concept_id", "concept_name"],
     )
-    snomed = snomed.drop_duplicates("concept_id").set_index("concept_id")["concept_name"]
-    texts = pd.read_csv(raw_directory / "mimic-iv_notes_training_set.csv").set_index("note_id")[
-        "text"
+    snomed = snomed.drop_duplicates("concept_id").set_index("concept_id")[
+        "concept_name"
     ]
+    texts = pd.read_csv(raw_directory / "mimic-iv_notes_training_set.csv").set_index(
+        "note_id"
+    )["text"]
 
     annotations = pd.read_csv(raw_directory / "train_annotations.csv")
-    logger.info(f"""Loaded {len(annotations):,} from {raw_directory / "train_annotations.csv"}""")
+    total_terms = len(annotations)
+    logger.info(
+        f"Loaded {total_terms:,} from {raw_directory / 'train_annotations.csv'}"
+    )
 
     annotations["source"] = [
-        texts[annotations.loc[i, "note_id"]][
-            annotations.loc[i, "start"] : annotations.loc[i, "end"]
-        ]
-        for i in annotations.index
+        " ".join(texts.loc[row.note_id][row.start : row.end].split())
+        for row in annotations.itertuples(index=False)
     ]
 
-    annotations["concept text"] = [
-        snomed[annotations.loc[i, "concept_id"]] for i in annotations.index
-    ]
+    annotations["concept text"] = annotations["concept_id"].map(snomed)
 
-    annotations["source"] = [" ".join(s.split()) for s in annotations["source"]]
+    kept_mask = annotations["concept text"].notna()
+    discarded_count = int((~kept_mask).sum())
+    kept_count = int(kept_mask.sum())
+    discarded_pct = (discarded_count / total_terms * 100) if total_terms else 0.0
+    kept_pct = (kept_count / total_terms * 100) if total_terms else 0.0
+
+    if discarded_count:
+        missing_counts = annotations.loc[~kept_mask, "concept_id"].value_counts()
+        discarded_details = ", ".join(
+            f"{concept_id} ({count})" for concept_id, count in missing_counts.items()
+        )
+        logger.warning(
+            f"Discarded {discarded_count:,} / {total_terms:,} annotations "
+            f"({discarded_pct:.2f}%) missing from flattened_terminology.csv. "
+            f"All discarded concept_ids (count): {discarded_details}"
+        )
+
+    logger.info(
+        f"Included {kept_count:,} / {total_terms:,} annotations ({kept_pct:.2f}%)"
+    )
+
+    cleaned_annotations = annotations.loc[kept_mask].copy()
+
     output_path = interim_directory / "train_annotations_cln.csv"
-    logger.info(f"Saving {len(annotations):,} cleaned annotations to {output_path}")
-    annotations.to_csv(output_path, index=False)
+    logger.info(f"Saving {kept_count:,} cleaned annotations to {output_path}")
+    cleaned_annotations.to_csv(output_path, index=False)
 
 
 def get_snomed_ct_synonyms(snomed_ct_directory: Path, flattened_path: Path):
@@ -148,7 +173,7 @@ def get_snomed_ct_synonyms(snomed_ct_directory: Path, flattened_path: Path):
         Path(snomed_ct_directory)
         / "Snapshot"
         / "Terminology"
-        / "sct2_Description_Snapshot-en_INT_20230531.txt",
+        / "sct2_Description_Snapshot-en_INT_20251101.txt",
         sep="\t",
     )
 
@@ -170,9 +195,10 @@ def make_synonyms(
     athena_directory: Path = raw_directory / "athena",
     snomed_ct_directory: Path = data_directory
     / "raw"
-    / "SnomedCT_InternationalRF2_PRODUCTION_20230531T120000Z_Challenge_Edition",
+    / "SnomedCT_InternationalRF2_PRODUCTION_20261001T120000Z",
     flattened_path: Path = interim_directory / "flattened_terminology.csv",
-    output_path: Path = interim_directory / "flattened_terminology_syn_snomed+omop_v5.csv",
+    output_path: Path = interim_directory
+    / "flattened_terminology_syn_snomed+omop_v5.csv",
 ):
     athena_directory = Path(athena_directory)
     snomed_ct_directory = Path(snomed_ct_directory)
@@ -223,7 +249,7 @@ def make_synonyms(
         .rename(columns={"concept_code": "concept_id"})
     )
 
-    athena_synonyms["concept_id"] = athena_synonyms.concept_id.astype(int)
+    athena_synonyms["concept_id"] = athena_synonyms.concept_id.astype(np.int64)
     athena_synonyms.sort_values("concept_id", inplace=True)
     logger.debug(f"Loaded {len(athena_synonyms):,} synonyms from Athena.")
 
@@ -258,37 +284,46 @@ def make_abbreviations():
     abbr = pd.read_csv(
         raw_directory / "medical_abbreviations.csv",
         usecols=["Abbreviation/Shorthand", "Meaning"],
-    )
+    ).dropna(subset=["Meaning"])
     logger.info("Loading synonyms...")
-    snomed = pd.read_csv(interim_directory / "flattened_terminology_syn_snomed+omop_v5.csv")
+    snomed = pd.read_csv(
+        interim_directory / "flattened_terminology_syn_snomed+omop_v5.csv",
+        usecols=["concept_id", "concept_name"],
+    ).dropna(subset=["concept_name"])
 
-    abbr_meanings = abbr.Meaning.tolist()
-    snomed_concept_names = snomed.concept_name.tolist()
+    exact_map: dict[str, str] = {}
+    base_map: dict[str, str] = {}
 
+    for concept_name in snomed["concept_name"].astype(str):
+        lower_name = concept_name.lower()
+        exact_map.setdefault(lower_name, concept_name)
+
+        parts = lower_name.split(" (")
+        if len(parts) == 2 and len(parts[-1]) <= 10:
+            base_map.setdefault(parts[0], concept_name)
+
+    abbr_meanings = abbr["Meaning"].astype(str).drop_duplicates().tolist()
     snomed_to_abbr = []
     logger.info(f"Processing {len(abbr_meanings):,} meanings...")
-    for abbr_meaning in abbr_meanings:
-        for concept_name in snomed_concept_names:
-            if str(abbr_meaning).lower() == str(concept_name).lower():
-                snomed_to_abbr.append([concept_name, abbr_meaning])
-                break
-            elif str(abbr_meaning).lower() == str(concept_name).lower().split(" (")[0]:
-                if (
-                    len(str(concept_name).lower().split(" (")[-1]) <= 10
-                    and len(str(concept_name).lower().split(" (")) <= 2
-                ):
-                    snomed_to_abbr.append([concept_name, abbr_meaning])
-                    break
-                else:
-                    continue
-            else:
-                continue
 
-    snomed_to_abbr_df = pd.DataFrame(snomed_to_abbr, columns=["concept_name", "Meaning"])
-    snomed_to_abbr_df = snomed_to_abbr_df.merge(
-        snomed[["concept_id", "concept_name"]], on="concept_name", how="left"
+    for abbr_meaning in abbr_meanings:
+        key = abbr_meaning.lower()
+        matched = exact_map.get(key) or base_map.get(key)
+        if matched is not None:
+            snomed_to_abbr.append([matched, abbr_meaning])
+
+    snomed_to_abbr_df = pd.DataFrame(
+        snomed_to_abbr, columns=["concept_name", "Meaning"]
     )
-    snomed_to_abbr_df = snomed_to_abbr_df.merge(abbr, on="Meaning", how="left")
+    snomed_unique = snomed.drop_duplicates(subset=["concept_id", "concept_name"])
+    snomed_to_abbr_df = snomed_to_abbr_df.merge(
+        snomed_unique, on="concept_name", how="left"
+    )
+    snomed_to_abbr_df = snomed_to_abbr_df.merge(
+        abbr.drop_duplicates(subset=["Meaning", "Abbreviation/Shorthand"]),
+        on="Meaning",
+        how="left",
+    )
     snomed_to_abbr_df.drop_duplicates(
         subset=["concept_name", "Meaning", "concept_id"], inplace=True
     )
@@ -327,19 +362,19 @@ def make_term_extension():
     logger.info("Loading SNOMED CT relationships, descriptions, and flattened terminology...")
     relationships = pd.read_csv(
         raw_directory
-        / "SnomedCT_InternationalRF2_PRODUCTION_20230531T120000Z_Challenge_Edition"
+        / "SnomedCT_InternationalRF2_PRODUCTION_20261001T120000Z"
         / "Snapshot"
         / "Terminology"
-        / "sct2_Relationship_Snapshot_INT_20230531.txt",
+        / "sct2_Relationship_Snapshot_INT_20251101.txt",
         dtype={"sourceId": int, "typeId": int, "destinationId": int},
         sep="\t",
     )
     descriptions = pd.read_csv(
         raw_directory
-        / "SnomedCT_InternationalRF2_PRODUCTION_20230531T120000Z_Challenge_Edition"
+        / "SnomedCT_InternationalRF2_PRODUCTION_20261001T120000Z"
         / "Snapshot"
         / "Terminology"
-        / "sct2_Description_Snapshot-en_INT_20230531.txt",
+        / "sct2_Description_Snapshot-en_INT_20251101.txt",
         sep="\t",
         dtype={"conceptId": int, "typeId": int, "active": int},
         quoting=csv.QUOTE_NONE,
