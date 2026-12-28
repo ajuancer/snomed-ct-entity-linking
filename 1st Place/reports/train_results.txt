@@ -1,0 +1,100 @@
+Because the original RF2 distribution was unavailable, we adapted Kiri's preprocessing pipeline to a newer 
+SNOMED CT International release by deriving point-in-time Snapshot files from the 20261001 Full tables to match 
+the release cutoff expected by the challenge dataset (20251101). Records first introduced after 20251101 were 
+excluded, and edits after that date were rolled back by retaining the latest record per id with effective time 
+before 20251101, written to the Snapshot paths expected by the downstream terminology, synonym, and relationship 
+loaders.
+
+In make_clean_annotations, we replaced Kiri's original hard index lookup—direct Series indexing over the concept_id 
+entries from train_annotations.csv against the concept_id-to-concept_name lookup built from flattened_terminology.csv 
+with a mapped lookup against the active, hierarchy-filtered preferred-term table derived from flattened_terminology.csv.
+Annotations whose concept_id was absent from that filtered terminology (including inactive concepts) were discarded. 
+This removed 412 of 52,078 annotations (0.79%), leaving 51,666 annotations (99.21%). 
+The table below lists the excluded concept_id values and their annotation frequencies.
+
+term,frequency
+386718000,23
+310036006,21
+108290001,21
+89362005,18
+103716009,17
+427572007,16
+427867005,16
+426977000,15
+42869005,11
+13543005,11
+78441005,10
+302192008,9
+697984004,9
+182813001,9
+8943002,8
+113094008,8
+301379001,8
+8966001,8
+310057003,8
+1172566008,8
+66214007,7
+61420007,7
+396905000,7
+301708006,6
+11101003,6
+72542009,6
+31911002,6
+18944008,6
+51316009,5
+168733007,5
+26416006,4
+170693002,4
+170679009,4
+74016001,4
+170572009,3
+28367004,3
+115956009,3
+310039004,3
+702565001,3
+408740001,3
+248536006,3
+441684001,3
+84499006,3
+35037009,2
+32535000,2
+310054005,2
+116031009,2
+405740000,2
+123631000119103,2
+51590001,2
+60654006,2
+395321006,2
+443432005,2
+110614006,2
+196983007,2
+183654001,1
+47417003,1
+197834003,1
+271084006,1
+781382000,1
+315642008,1
+427099000,1
+1255671001,1
+782564004,1
+110281001,1
+167232003,1
+249944006,1
+398074008,1
+765030005,1
+387607004,1
+1279755003,1
+50025001,1
+281399006,1
+35549004,1
+55937004,1
+361128007,1
+15771004,1
+433844000,1
+161831008,1
+267022002,1
+106049001,1
+29143009,1
+161832001,1
+310059000,1
+95638000,1
