@@ -14,6 +14,7 @@ from mimic_train import (
     get_snomed_synonyms,
     limit_any_to_allowed_sections,
 )
+from normalization import normalize_clinical_text
 
 app = typer.Typer()
 data_directory = Path(__file__).parent.parent / "data"
@@ -334,25 +335,53 @@ def make_abbreviations():
 
 
 @app.command()
-def make_abbr_dict():
-    logger.info("Loading abbreviations, notes, and annotations...")
-    abbr = pd.read_csv(interim_directory / "abbreviations_snomed_v5.csv")
-    abbr = abbr[abbr["Abbreviation/Shorthand"].str.len() > 3].drop_duplicates(
+def make_abbr_dict(
+    abbreviations_path: Path = interim_directory / "abbreviations_snomed_v5.csv",
+    notes_path: Path = raw_directory / "mimic-iv_notes_training_set.csv",
+    annotations_path: Path = interim_directory / "train_annotations_cln.csv",
+    output_path: Path = interim_directory / "abbr_dict.pkl",
+    min_abbr_len: int = 4,
+    use_mimic_sections: bool = False,
+):
+    logger.info("Loading abbreviations...")
+    abbr = pd.read_csv(abbreviations_path)
+    abbr = abbr.dropna(subset=["Abbreviation/Shorthand", "concept_id"]).copy()
+
+    concept_ids = pd.to_numeric(abbr["concept_id"], errors="coerce")
+    valid_ids = concept_ids.notna()
+    abbr = abbr.loc[valid_ids].copy()
+    abbr["concept_id"] = concept_ids.loc[valid_ids].astype(np.int64)
+
+    abbr["Abbreviation/Shorthand"] = (
+        abbr["Abbreviation/Shorthand"].astype(str).map(normalize_clinical_text)
+    )
+    abbr = abbr[abbr["Abbreviation/Shorthand"].str.len() >= min_abbr_len].drop_duplicates(
         "Abbreviation/Shorthand", keep="first"
     )
-    texts = pd.read_csv(raw_directory / "mimic-iv_notes_training_set.csv").set_index("note_id")[
-        "text"
-    ]
-    annotations = pd.read_csv(interim_directory / "train_annotations_cln.csv")
-    abbr_dict = {("any", k): v for k, v in abbr[["Abbreviation/Shorthand", "concept_id"]].values}
 
-    sno_syns, sno_fsn, cid_to_type = get_snomed_synonyms()
+    abbr_dict = {
+        ("any", k): int(v)
+        for k, v in abbr[["Abbreviation/Shorthand", "concept_id"]].values
+    }
 
-    allowed_sec = get_allowed_sections(texts, annotations, common_headers, cid_to_type)
-    limit_any_to_allowed_sections(abbr_dict, allowed_sec, cid_to_type)
+    if use_mimic_sections:
+        logger.info("Applying MIMIC section restrictions from notes and annotations...")
+        texts = pd.read_csv(notes_path).set_index("note_id")["text"]
+        annotations = pd.read_csv(annotations_path)
+        _, _, cid_to_type = get_snomed_synonyms()
 
-    output_path = interim_directory / "abbr_dict.pkl"
-    logger.info(f"Saving dictionary of {len(abbr_dict):,} abbreviations to {output_path}")
+        allowed_sec = get_allowed_sections(texts, annotations, common_headers, cid_to_type)
+        limit_any_to_allowed_sections(abbr_dict, allowed_sec, cid_to_type)
+    else:
+        logger.info(
+            "Skipping MIMIC annotations and section pruning; keeping unrestricted ('any', abbr) keys."
+        )
+
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    logger.info(
+        f"Saving dictionary of {len(abbr_dict):,} abbreviations to {output_path}"
+    )
     with output_path.open("wb") as f:
         pickle.dump(abbr_dict, f)
 
@@ -458,25 +487,54 @@ def make_term_extension():
 
 
 @app.command()
-def make_unigrams():
-    discharge = pd.read_csv(raw_directory / "discharge.csv.gz", usecols=["text"])
+def make_unigrams(
+    corpus_path: Path = raw_directory / "medcase_discharge.csv.gz",
+    fsn_threshold: int | None = None,
+    syn_threshold: int | None = None,
+    min_count: int = 1,
+    reference_tokens: int = 100_000_000,
+):
+    discharge = pd.read_csv(corpus_path, usecols=["text"])
 
-    text = "\n".join(discharge["text"]).lower()
-    all_text = " ".join(text.split())
-    text_counter = Counter(all_text.split())
+    texts = discharge["text"].dropna().astype(str).tolist()
+    text_counter: Counter[str] = Counter()
+    total_tokens = 0
+    for doc in texts:
+        tokens = doc.lower().split()
+        total_tokens += len(tokens)
+        text_counter.update(tokens)
 
-    th = 20_000
-    snomed_syns, sno_fsn, z_ = get_snomed_synonyms(min_len=1, max_len=1, fsn_only=True)
-    unigram_dict_20k = {k: v for k, v in snomed_syns.items() if text_counter[k[1]] < th}
-    with (interim_directory / "snomed_unigrams_annotation_dict_20k_v4_fsn.pkl").open("wb") as fp:
+    # Scale MIMIC's 20k/3k cutoffs proportionally to the current corpus size
+    scale = min(1.0, total_tokens / reference_tokens) if reference_tokens > 0 else 1.0
+    th_fsn = fsn_threshold if fsn_threshold is not None else max(min_count + 1, int(round(20_000 * scale)))
+    th_syn = syn_threshold if syn_threshold is not None else max(min_count + 1, int(round(3_000 * scale)))
+
+    logger.info(
+        f"Corpus tokens: {total_tokens:,} | scale={scale:.6f} | "
+        f"FSN threshold={th_fsn:,} | SYN threshold={th_syn:,}"
+    )
+
+    snomed_syns, _, _ = get_snomed_synonyms(min_len=1, max_len=1, fsn_only=True)
+    unigram_dict_20k = {
+        k: v
+        for k, v in snomed_syns.items()
+        if min_count <= text_counter[str(k[1]).lower()] < th_fsn
+    }
+    out_fsn = interim_directory / "snomed_unigrams_annotation_dict_20k_v4_fsn.pkl"
+    with out_fsn.open("wb") as fp:
         pickle.dump(unigram_dict_20k, fp)
+    logger.info(f"Saved {len(unigram_dict_20k):,} FSN unigrams to {out_fsn}")
 
-    th = 3000
-    snomed_syns, sno_fsn, z_ = get_snomed_synonyms(min_len=1, max_len=1, fsn_only=False)
-    unigram_dict_3k = {k: v for k, v in snomed_syns.items() if text_counter[k[1]] < th}
-
-    with (interim_directory / "snomed_unigrams_annotation_dict_3k_v4_new.pkl").open("wb") as fp:
+    snomed_syns, _, _ = get_snomed_synonyms(min_len=1, max_len=1, fsn_only=False)
+    unigram_dict_3k = {
+        k: v
+        for k, v in snomed_syns.items()
+        if min_count <= text_counter[str(k[1]).lower()] < th_syn
+    }
+    out_syn = interim_directory / "snomed_unigrams_annotation_dict_3k_v4_new.pkl"
+    with out_syn.open("wb") as fp:
         pickle.dump(unigram_dict_3k, fp)
+    logger.info(f"Saved {len(unigram_dict_3k):,} SYN unigrams to {out_syn}")
 
 
 if __name__ == "__main__":

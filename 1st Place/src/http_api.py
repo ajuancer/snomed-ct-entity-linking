@@ -50,7 +50,10 @@ def predict_note(payload, kiri_dicts):
         raise RequestValidationError("'note_id' must not be empty.")
 
     texts = pd.Series([text], index=[INTERNAL_NOTE_ID])
-    predictions = make_predictions(texts, kiri_dicts[0], kiri_dicts[1], submission=True)
+    non_mimic = bool(payload.get("non_mimic", True))
+    predictions = make_predictions(
+        texts, kiri_dicts[0], kiri_dicts[1], submission=True, non_mimic=non_mimic
+    )
     annotations = [
         {
             "start": int(annotation.start),

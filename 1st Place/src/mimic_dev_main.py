@@ -164,6 +164,7 @@ def make_submission(
         src_directory / "mimic_common.py", submission_path / "mimic_common.py"
     )
     shutil.copyfile(src_directory / "http_api.py", submission_path / "http_api.py")
+    shutil.copyfile(src_directory / "normalization.py", submission_path / "normalization.py")
     shutil.copyfile(
         src_directory / "mimic_postprocess_attributes.py",
         submission_path / "mimic_postprocess_attributes.py",

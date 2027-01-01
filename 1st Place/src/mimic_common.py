@@ -71,11 +71,20 @@ def get_pattern(s):
     return r
 
 
-def is_in_header(text, pos):
-    next_nl = text[pos:].index("\n") + pos
-    if text[:next_nl].strip().endswith(":"):
-        return True
-    return False
+def is_in_header(text: str, pos: int) -> bool:
+    if not text or pos < 0:
+        return False
+
+    pos = min(pos, len(text))
+    next_nl = text.find("\n", pos)
+    line_end = len(text) if next_nl == -1 else next_nl
+
+    prev_nl = text.rfind("\n", 0, pos)
+    line_start = 0 if prev_nl == -1 else prev_nl + 1
+
+    # Check the current line; keep the original prefix check if the caller expects it.
+    line = text[line_start:line_end].strip()
+    return line.endswith(":") or text[:line_end].strip().endswith(":")
 
 
 def get_header_by_pos(pos, headers_position, pos_header, legal_headers):
@@ -124,37 +133,51 @@ def add_break_lines(pos_header, text):
         prev_pos = pos
 
 
-def annotate_with_dict(text, d, headers, note_id, keep_overlaps=False):
-    ann = pd.DataFrame(columns=["note_id", "start", "end", "concept_id", "section", "dict_entry"])
+def annotate_with_dict(
+    text, d, headers, note_id, keep_overlaps=False, allow_missing_headers=False
+):
+    ann = pd.DataFrame(
+        columns=["note_id", "start", "end", "concept_id", "section", "dict_entry"]
+    )
     h_positions, pos_header = get_sections(text, headers)
     for (section, source_text), cid in d.items():
-
         p = get_pattern(source_text)
         if p is None:
             continue
         for match in p.finditer(text):
             i = match.start()
             j = match.end()
-            if i < 100:
+            if not allow_missing_headers and i < 100:
                 continue
-            if text[i - 1].isalnum() or text[j].isalnum():
+            prev_alnum = i > 0 and text[i - 1].isalnum()
+            next_alnum = j < len(text) and text[j].isalnum()
+            if prev_alnum or next_alnum:
                 continue
             if is_in_header(text, i) and not keep_overlaps:
                 continue
+
             h = get_header_by_pos(i, h_positions, pos_header, headers)
             if h is None:
-                return
-            if "medication" in h.lower() or "service" in h.lower() or "date of birth" in h.lower():
+                if not allow_missing_headers:
+                    return
+                h = "any"
+
+            if (
+                "medication" in h.lower()
+                or "service" in h.lower()
+                or "date of birth" in h.lower()
+            ):
                 continue
 
-            if h == section or h in section or section == "any":
+            if allow_missing_headers or h == section or h in section or section == "any":
                 r = len(ann)
-                if type(cid) == Counter:
+                if isinstance(cid, Counter):
                     for k in cid:
                         vals = [note_id, i, j, k, section, source_text]
+                        ann.loc[len(ann)] = vals
                 else:
                     vals = [note_id, i, j, cid, section, source_text]
-                ann.loc[r] = vals
+                    ann.loc[len(ann)] = vals
 
     if keep_overlaps:
         return ann
@@ -173,9 +196,9 @@ def remove_overlaps(df, verbose=False):
     length = df["end"] - df["start"]
     length = length.astype(float)
     section_any = [type(s) == tuple or s == "any" for s in df["section"]]
-    length[
-        section_any
-    ] -= 0.1  # if the section is "other" then we prefer the same span with a section-based annotation
+    length[section_any] -= (
+        0.1  # if the section is "other" then we prefer the same span with a section-based annotation
+    )
     to_remove = set()
     n = len(df)
     for i in range(n):
@@ -187,7 +210,7 @@ def remove_overlaps(df, verbose=False):
             remove_index = shorter_span(i, j, length)
             if verbose:
                 log.append(
-                    f'overalpping segments {df.iloc[i]["start"]}-{df.iloc[i]["end"]} and {df.iloc[j]["start"]}-{df.iloc[j]["end"]}'
+                    f"overalpping segments {df.iloc[i]['start']}-{df.iloc[i]['end']} and {df.iloc[j]['start']}-{df.iloc[j]['end']}"
                 )
             to_remove.add(df.index[remove_index])
             if remove_index == i:
@@ -201,7 +224,7 @@ def remove_overlaps(df, verbose=False):
         )
         if overlaps.sum() == 0:
             if verbose:
-                log.append(f'returning segment {df.loc[i]["start"]}-{df.loc[i]["end"]}')
+                log.append(f"returning segment {df.loc[i]['start']}-{df.loc[i]['end']}")
             df2.loc[i] = df.loc[i]
 
     if verbose:
