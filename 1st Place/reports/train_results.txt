@@ -1,3 +1,5 @@
+# Updating project with current RF2 resources and last snomed entity linking challenge dataset
+
 Because the original RF2 distribution was unavailable, we adapted Kiri's preprocessing pipeline to a newer 
 SNOMED CT International release by deriving point-in-time Snapshot files from the 20261001 Full tables to match 
 the release cutoff expected by the challenge dataset (20251101). Records first introduced after 20251101 were 
@@ -98,3 +100,91 @@ term,frequency
 161832001,1
 310059000,1
 95638000,1
+
+The updated Snomed Entity Linking Challenge dataset v2.1.1 contains the same documents as the previous 
+versions but all grouped as train data, moving the documents considered as test in previous versions 
+as train data. This is because of changes in how the tool for the problem of the second edition of the 
+contest is evaluated.
+Because of this, we divided the v2.1.1 clinical notes in the same train and test partitions by using the 
+v1.0.0 notes identifiers. 
+We ran Kiri against the 68 test documents, with a total of 4485 concepts evaluated, 
+skipping the 85 concepts detected in the missmatch.
+Then we calculated the macro IoU over concepts of the inference set and obtained a value of 0.4281. 
+The value obtained by Davidson et al. when evaluating the different solutions of the contest was 0.4202 for Kiri.
+This was done to ensure that adapting the RF2 release and using the updated dataset maintains the 
+expected behaviour.
+
+# Minor optimization
+To link abbreviation meanings to SNOMED/OMOP concepts efficiently, we replaced a nested loop which iterated 
+over all M abbreviation meanings and scanned up to N concept names per meaning in O(M*N) worst-case time 
+with indexed lookup tables. 
+We indexed the N concept names in a single pass into two hash maps: 
+one for exact lowercased concept names and one for base names preceding a single short parenthetical qualifier 
+(at most 10 characters, including the closing parenthesis). 
+Each of the M meanings was then resolved via O(1) average-case lookups 
+(prioritizing exact matches over base-name matches), 
+reducing matching time complexity to O(N+M) in the average case.
+With this, the execution of make abbreviations method with MIMIC-IV dataset jumped from 3391s to 3s, a speedup 
+factor greater than 860.
+
+# Execution time with hash 3.9224264999998013
+# Execution time nested loops 3391.2736151999998
+
+# Adapting to Medcase dataset
+To enable the use of Kiri in headerless, narrative clinical case reports, we modified Kiri's dictionary-construction
+and inference modules in four areas: abbreviation-dictionary generation, corpus unigram filtering, 
+prediction orchestration and span matching.
+
+## Abbreviation dictionary generation
+We decoupled abbreviation-dictionary creation from MIMIC-IV span annotations and section-header gating by 
+making section restriction optional. Disabling get_allowed_sections and limit_any_to_allowed_sections prevents 
+narrative clinical text from being filtered out by corpus-specific section constraints. 
+Finally, abbreviation strings are normalized before length filtering and deduplication so typographic dashes, 
+non-breaking spaces, and repeated whitespace align with downstream lookups.
+
+## Corpus unigram filtering
+Unigram generation was run over the MedCase training set instead of MIMIC-IV discharge notes.
+Because the narrative case-report corpora are orders of magnitude smaller than MIMIC-IV discharge sets,
+the original fixed frequency cutoffs (20,000 token frequency counts for FSN unigrams and 3,000 for 
+all-synonym unigrams) no longer matched the corpus scale. 
+We replaced these two static thresholds with token-count-scaled cutoffs. 
+The MedCase training resulted in 59,224 tokens, with a FSN threshold of 12 and SYN threshold of 2.
+A total of 392 FSN and 420 SYN unigrams were obtained.
+Instead of joining every note into one giant string and spliting across the entire corpus at once,
+the pipeline iterates through the notes one document at a time, lowercases and splits each note into
+tokens, accumulates the total token count and updates the frequency counter incrementally.
+This avoids peal memory spikes and keeps tokenization bounded to one note at a time.
+Lowercase lookups keys were added when querying the token counter so mixed-case or capitalized dictionary
+entries still match normalized corpus counts instead of siletly defaulting to zero.
+
+## Prediction orchestration
+When a note resulted in zero entities, a null concantenation error was raised. 
+We guarded the prediction functions (predict, join_predictions and make_predictions) against None and 
+empty dataframes so zero hit notes return an empty, schema aligned DataFrame so zero-hit notes return an
+empty DataFrame rather than abruptely aborting.
+Previously, grouping predictions used the identifier into a query expression string. 
+If a identifier contains double quotes, single quotes, or special characters, pandas could either fail 
+to parse the expression or treat it as a syntax error. 
+We replaced query expressions with direct boolean indexing.
+
+## Span matching
+Because Kiri originally filtered candidates using sections defined in MIMIC-IV clinical notes, 
+we updated the prediction orchestration so headerless narratives are split into pseudo-lines at sentence 
+boundaries, forced MIMIC section headers are suppressed during matching, and character offsets (start and end) 
+are mapped back to the source text. 
+Post-processing is bypassed when no candidates survive overlap resolution.
+Line-oriented rules in Kiri expect a note to consist of short lines (such as headers and single observations) 
+rather than one long paragraph. Inserting synthetic line breaks after sentence-ending punctuation turns a 
+continuous narrative into separate lines while recording an index map so matched spans can be projected back to 
+their original character positions.
+We also updated line-boundary detection to a safe fallback approach (searching forward and backward for 
+newline bounds with document-length and start-of-text fallbacks), preventing ValueError on single-line notes or 
+notes lacking a trailing newline.
+In the original matcher, if a candidate match fell in a document where no known section header could be 
+resolved for that position, annotation aborted immediately and returned nothing, even when valid dictionary 
+terms were present. 
+The updated matcher treats missing section context as a permissive fallback rather than a fatal abort, 
+relaxes the original positional skip near the start of a note so early case-report mentions are not 
+automatically dropped, and checks string bounds before inspecting characters adjacent to a match so 
+end-of-text matches do not trigger index errors. 
+It also ensures multi-concept entries append distinct rows rather than overwriting earlier ones at the same index.

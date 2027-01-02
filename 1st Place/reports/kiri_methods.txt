@@ -1,0 +1,29 @@
+## Methods
+
+### Point-in-Time RF2 Rollback and Annotation Filtering
+
+Because the original SNOMED CT RF2 distribution was unavailable, we derived point-in-time Snapshot tables from the `20261001` Full release to match the `20251101` cutoff expected by the challenge dataset. For each component table, we excluded records first introduced after `20251101` and rolled back subsequent edits by retaining the latest record per `id` with `effectiveTime < 20251101`, writing the resulting files to the Snapshot paths consumed by Kiri’s terminology, synonym, and relationship loaders.
+
+In `make_clean_annotations`, we replaced Kiri’s direct `Series` index lookup against `flattened_terminology.csv` with a mapped lookup over the active, hierarchy-filtered preferred-term table derived from that file. Annotations whose `concept_id` was absent from the filtered terminology (including inactive concepts) were removed, discarding 412 of 52,078 annotations (0.79%) and retaining 51,666 annotations (99.21%).
+
+### Dataset Partitioning and Parity Verification
+
+Because SNOMED Entity Linking Challenge v2.1.1 groups all documents into the training split to match second-edition evaluation tooling, we reconstructed the original train/test partition using the v1.0.0 note identifiers. We evaluated Kiri on the 68 test notes (4,485 concepts, excluding 85 concepts flagged in the mismatch check) and computed macro IoU across inference-set concepts. The adapted pipeline achieved **0.4281** macro IoU, consistent with the **0.4202** baseline reported for Kiri by Davidson et al.
+
+### Abbreviation Lookup Optimization
+
+To accelerate abbreviation-meaning resolution in `make_abbreviations`, we replaced the `O(M * N)` nested scan over `M` meanings and `N` concept names with two single-pass hash maps:
+
+* **Exact map:** Lowercased full concept names.
+* **Base-name map:** Concept names preceding a single short parenthetical qualifier (at most 10 characters, including the closing parenthesis).
+
+Each meaning is resolved in `O(1)` average-case time—prioritizing exact matches over base-name matches—lowering overall matching complexity to `O(N + M)` in the average case. On MIMIC-IV, this reduced runtime from **3,391.27 s** to **3.92 s** (an ~865× speedup).
+
+### Adaptation to Headerless Narrative Case Reports (MedCase)
+
+To support Kiri on headerless narrative clinical case reports without MIMIC-IV structure, we modified four pipeline stages:
+
+1. **Abbreviation-dictionary generation:** Made section-header gating optional (`get_allowed_sections` and `limit_any_to_allowed_sections`) and normalized strings (typographic dashes, non-breaking spaces, repeated whitespace) prior to length filtering and deduplication.
+2. **Corpus unigram filtering:** Computed unigrams over the MedCase training split (59,224 tokens) using streaming per-document tokenization and incremental counts to bound peak memory. Replaced static MIMIC-IV cutoffs (20,000 FSN / 3,000 all-synonym) with corpus-scaled thresholds—yielding **12** for FSN (392 unigrams) and **2** for SYN (420 unigrams)—and queried counts with lowercased lookup keys.
+3. **Prediction orchestration:** Guarded `predict`, `join_predictions`, and `make_predictions` against `None` and empty DataFrames so zero-hit notes return schema-aligned empty DataFrames. Replaced `.query()` identifier filtering with direct boolean indexing to avoid quote and syntax errors.
+4. **Span matching:** Split narratives into pseudo-lines at sentence boundaries with an index map to project character offsets back to the source text, suppressed forced MIMIC section headers, bypassed post-processing when no candidates survive overlap resolution, and added safe line-boundary and string-bounds fallbacks. Missing section context is treated as a permissive fallback rather than a fatal abort, early note-start skips are relaxed for case-report mentions, and multi-concept entries append distinct rows rather than overwriting existing indices.
