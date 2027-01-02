@@ -395,7 +395,7 @@ def make_term_extension():
         / "Snapshot"
         / "Terminology"
         / "sct2_Relationship_Snapshot_INT_20251101.txt",
-        dtype={"sourceId": int, "typeId": int, "destinationId": int},
+        dtype={"sourceId": np.int64, "typeId": np.int64, "destinationId": np.int64},
         sep="\t",
     )
     descriptions = pd.read_csv(
@@ -405,13 +405,13 @@ def make_term_extension():
         / "Terminology"
         / "sct2_Description_Snapshot-en_INT_20251101.txt",
         sep="\t",
-        dtype={"conceptId": int, "typeId": int, "active": int},
+        dtype={"conceptId": np.int64, "typeId": np.in64, "active": int},
         quoting=csv.QUOTE_NONE,
     )
 
     terminology = pd.read_csv(
         interim_directory / "flattened_terminology_syn_snomed+omop_v5.csv",
-        dtype={"concept_id": int},
+        dtype={"concept_id": np.int64},
     )
 
     logger.info("Processing...")
