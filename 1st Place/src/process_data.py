@@ -405,7 +405,7 @@ def make_term_extension():
         / "Terminology"
         / "sct2_Description_Snapshot-en_INT_20251101.txt",
         sep="\t",
-        dtype={"conceptId": np.int64, "typeId": np.in64, "active": int},
+        dtype={"conceptId": np.int64, "typeId": np.int64, "active": int},
         quoting=csv.QUOTE_NONE,
     )
 
