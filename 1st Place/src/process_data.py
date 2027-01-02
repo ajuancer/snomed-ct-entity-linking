@@ -489,8 +489,8 @@ def make_term_extension():
 @app.command()
 def make_unigrams(
     corpus_path: Path = raw_directory / "medcase_discharge.csv.gz",
-    fsn_threshold: int | None = None,
-    syn_threshold: int | None = None,
+    fsn_threshold: int = -1,
+    syn_threshold: int = -1,
     min_count: int = 1,
     reference_tokens: int = 100_000_000,
 ):
@@ -506,8 +506,8 @@ def make_unigrams(
 
     # Scale MIMIC's 20k/3k cutoffs proportionally to the current corpus size
     scale = min(1.0, total_tokens / reference_tokens) if reference_tokens > 0 else 1.0
-    th_fsn = fsn_threshold if fsn_threshold is not None else max(min_count + 1, int(round(20_000 * scale)))
-    th_syn = syn_threshold if syn_threshold is not None else max(min_count + 1, int(round(3_000 * scale)))
+    th_fsn = fsn_threshold if fsn_threshold > 0 else max(min_count + 1, int(round(20_000 * scale)))
+    th_syn = syn_threshold if syn_threshold > 0 else max(min_count + 1, int(round(3_000 * scale)))
 
     logger.info(
         f"Corpus tokens: {total_tokens:,} | scale={scale:.6f} | "
